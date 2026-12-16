@@ -1,101 +1,137 @@
 --------------------- MODULE proof_electionsafety ----------------------
-\* proof_electionsafety.tla © 2026 by Canonical Ltd. is licensed under CC BY-NC-SA 4.0.
-
 EXTENDS proof_inductiveinvariant
 
-LEMMA WonUnique ==
-    VoteRecordInv =>
-        \A candidate1 \in Server, candidate2 \in Server, term \in Nat:
-            /\ Won(candidate1, term)
-            /\ Won(candidate2, term)
-            => candidate1 = candidate2
-<1> USE DEF Won
-<1> SUFFICES ASSUME VoteRecordInv,
+\* Only one side needs a quorum: blocking support excludes any other winner.
+\* Two blocking sets need not intersect, so neither side's Won is weakened.
+BlockingVotesExcludeWinnerInv ==
+    \A candidate, winner \in Server, term \in Nat, support \in SUBSET Server:
+        /\ Blocking(support)
+        /\ \A voter \in support: VoteFor(voter, candidate, term)
+        /\ Won(winner, term)
+        => candidate = winner
+
+WonUniqueInv ==
+    \A candidate1, candidate2 \in Server, term \in Nat:
+        /\ Won(candidate1, term)
+        /\ Won(candidate2, term)
+        => candidate1 = candidate2
+
+ActiveLeaderTermIndexInv ==
+    \A leader \in Server: \A index:
+        /\ state[leader] = Leader
+        /\ \E owner \in Server: TermOwner(owner, currentTerm[leader], index)
+        => LogHasTermAt(leader, currentTerm[leader], index)
+
+LeaderTermIndexes(leader, server) ==
+    {index \in DOMAIN log[server]: log[server][index].term = currentTerm[leader]}
+
+LeaderTermIndexInclusionInv ==
+    \A leader, server \in Server:
+        state[leader] = Leader =>
+            LeaderTermIndexes(leader, server) \subseteq LeaderTermIndexes(leader, leader)
+
+------------------------------------------------------------------------
+
+LEMMA VoteForUniqueImpliesBlockingVotesExcludeWinner ==
+    VoteForUniqueInv => BlockingVotesExcludeWinnerInv
+<1> SUFFICES ASSUME VoteForUniqueInv,
+                      NEW candidate \in Server, NEW winner \in Server,
+                      NEW term \in Nat, NEW support \in SUBSET Server,
+                      Blocking(support),
+                      \A voter \in support: VoteFor(voter, candidate, term),
+                      Won(winner, term)
+             PROVE candidate = winner
+    BY DEF BlockingVotesExcludeWinnerInv
+<1>1. PICK quorum \in Quorum:
+        \A voter \in quorum: VoteFor(voter, winner, term)
+    BY SMT DEF Won
+<1>2. PICK voter \in support \cap quorum: TRUE
+    BY <1>1, BlockingIntersectsQuorum, SMT
+<1>3. /\ voter \in Server
+       /\ VoteFor(voter, candidate, term)
+       /\ VoteFor(voter, winner, term)
+    BY <1>1, <1>2, SMT
+<1> QED BY <1>3, SMT DEF VoteForUniqueInv
+
+LEMMA BlockingVotesExcludeWinnerImpliesWonUnique ==
+    BlockingVotesExcludeWinnerInv => WonUniqueInv
+<1> SUFFICES ASSUME BlockingVotesExcludeWinnerInv,
                       NEW candidate1 \in Server, NEW candidate2 \in Server,
                       NEW term \in Nat,
                       Won(candidate1, term), Won(candidate2, term)
              PROVE  candidate1 = candidate2
-    OBVIOUS
-<1>1. \E Q1 \in Quorum:
-        \A voter \in Q1: VoteFor(voter, candidate1, term)
-    OBVIOUS
-<1> PICK Q1 \in Quorum:
-        \A voter \in Q1: VoteFor(voter, candidate1, term) BY <1>1
-<1>2. \E Q2 \in Quorum:
-        \A voter \in Q2: VoteFor(voter, candidate2, term)
-    OBVIOUS
-<1> PICK Q2 \in Quorum:
-        \A voter \in Q2: VoteFor(voter, candidate2, term) BY <1>2
-<1>3. Q1 \cap Q2 # {} BY QuorumsIntersect
-<1> PICK voter \in Q1 \cap Q2: TRUE BY <1>3
-<1>4. /\ voter \in Server
-       /\ VoteFor(voter, candidate1, term)
-       /\ VoteFor(voter, candidate2, term)
-    BY DEF Quorum
-<1>5. /\ Started(candidate1, term)
-       /\ Started(candidate2, term)
-    OBVIOUS
-<1> QED BY <1>4, <1>5
-    DEF VoteFor, VoteRecordInv, VoteUniqueInv, StartedGrantInv
+    BY DEF WonUniqueInv
+<1>1. PICK support \in Quorum:
+        \A voter \in support: VoteFor(voter, candidate1, term)
+    BY SMT DEF Won
+<1>2. /\ support \in SUBSET Server
+       /\ Blocking(support)
+    BY <1>1, QuorumBlocking, SMT DEF Quorum
+<1> QED BY <1>1, <1>2 DEF BlockingVotesExcludeWinnerInv
 
-LEMMA ActiveVotesInvUnchanged ==
-    /\ ActiveVotesInv
-    /\ UNCHANGED <<messages, currentTerm, state, votesGranted>>
-    => ActiveVotesInv'
-    BY DEF ActiveVotesInv, Started, VoteFor, Grant
+LEMMA WonUniqueAndActiveLeaderWonImpliesActiveLeaderTermIndex ==
+    /\ ServerVarsTypeOK
+    /\ WonUniqueInv
+    /\ ActiveLeaderWonInv
+    => ActiveLeaderTermIndexInv
+<1> SUFFICES ASSUME ServerVarsTypeOK, WonUniqueInv, ActiveLeaderWonInv,
+                    NEW leader \in Server, NEW index, state[leader] = Leader,
+                    NEW owner \in Server, TermOwner(owner, currentTerm[leader], index)
+             PROVE LogHasTermAt(leader, currentTerm[leader], index)
+    BY DEF ActiveLeaderTermIndexInv
+<1>won. Won(leader, currentTerm[leader])
+    BY DEF ActiveLeaderWonInv
+<1>self. owner = leader
+    BY <1>won DEF TermOwner, ServerVarsTypeOK, WonUniqueInv
+<1> QED BY <1>self DEF TermOwner, OwnerActive
 
-LEMMA InductiveInvariantImpliesElectionSafety ==
-    InductiveInvariant => ElectionSafetyInv
-<1> SUFFICES ASSUME InductiveInvariant, NEW i \in Server,
-                      state[i] = Leader, NEW j \in Server
-             PROVE
-                MaxOrZero({n \in DOMAIN log[i]:
-                    log[i][n].term = currentTerm[i]}) >=
-                MaxOrZero({n \in DOMAIN log[j]:
-                    log[j][n].term = currentTerm[i]})
-    BY Zenon DEF ElectionSafetyInv
-<1> DEFINE leaderIndexes ==
-        {n \in DOMAIN log[i]: log[i][n].term = currentTerm[i]}
-<1> DEFINE otherIndexes ==
-        {n \in DOMAIN log[j]: log[j][n].term = currentTerm[i]}
-<1>1. /\ currentTerm[i] \in Nat
-       /\ log[i] \in Seq(LogEntry)
-       /\ log[j] \in Seq(LogEntry)
+LEMMA LogElectionAndActiveLeaderTermIndexImpliesLeaderTermIndexInclusion ==
+    /\ LogElectionInv
+    /\ ActiveLeaderTermIndexInv
+    => LeaderTermIndexInclusionInv
+<1> SUFFICES ASSUME LogElectionInv, ActiveLeaderTermIndexInv,
+                    NEW leader \in Server, NEW server \in Server,
+                    state[leader] = Leader, NEW index \in LeaderTermIndexes(leader, server)
+             PROVE index \in LeaderTermIndexes(leader, leader)
+    BY DEF LeaderTermIndexInclusionInv
+<1>owner. \E owner \in Server: TermOwner(owner, currentTerm[leader], index)
+    BY DEF LogElectionInv, LeaderTermIndexes
+<1>atIndex. LogHasTermAt(leader, currentTerm[leader], index)
+    BY <1>owner DEF ActiveLeaderTermIndexInv
+<1> QED BY <1>atIndex DEF LeaderTermIndexes, LogHasTermAt
+
+LEMMA LeaderTermIndexInclusionImpliesElectionSafety ==
+    /\ LogVarsTypeOK
+    /\ LeaderTermIndexInclusionInv
+    => ElectionSafetyInv
+<1> SUFFICES ASSUME LogVarsTypeOK, LeaderTermIndexInclusionInv,
+                    NEW i \in Server, state[i] = Leader, NEW j \in Server
+             PROVE MaxOrZero(LeaderTermIndexes(i, i)) >= MaxOrZero(LeaderTermIndexes(i, j))
+    BY Zenon DEF ElectionSafetyInv, LeaderTermIndexes
+<1> DEFINE leaderIndexes == LeaderTermIndexes(i, i)
+           otherIndexes == LeaderTermIndexes(i, j)
+<1>1. /\ log[i] \in Seq(LogEntry)
        /\ Len(log[i]) \in Nat
-    BY LenProperties
-    DEF InductiveInvariant, TypeOK,
-        ServerVarsTypeOK, LogVarsTypeOK
-<1>2. Won(i, currentTerm[i]) BY ActiveLeaderWon
+    BY LenProperties DEF LogVarsTypeOK
 <1>3. otherIndexes \subseteq leaderIndexes
-    <2> SUFFICES ASSUME NEW index \in otherIndexes
-                PROVE  index \in leaderIndexes
-        OBVIOUS
-    <2>1. /\ index \in DOMAIN log[j]
-          /\ log[j][index].term = currentTerm[i]
-        OBVIOUS
-    <2>2. /\ index \in Nat
-          /\ log[j][index].term \in Nat
-        BY <1>1, <2>1, ElementOfSeq, LenProperties DEF LogEntry
-    <2>3. \E owner \in Server:
-            TermOwner(owner, currentTerm[i], index)
-        BY <2>1 DEF InductiveInvariant, LogElectionInv, TermOwner
-    <2> PICK owner \in Server:
-            TermOwner(owner, currentTerm[i], index) BY <2>3
-    <2>4. Won(owner, currentTerm[i]) BY DEF TermOwner
-    <2>5. owner = i
-        BY <1>1, <1>2, <2>4, WonUnique
-        DEF InductiveInvariant
-    <2>6. LogHasTermAt(i, currentTerm[i], index)
-        BY <2>5 DEF TermOwner, OwnerActive
-    <2> QED BY <2>6 DEF leaderIndexes, LogHasTermAt
+    BY DEF LeaderTermIndexInclusionInv, otherIndexes, leaderIndexes
 <1>4. /\ leaderIndexes \in SUBSET (0..Len(log[i]))
        /\ otherIndexes \in SUBSET (0..Len(log[i]))
-    BY <1>1, <1>3, LenProperties
+    BY <1>1, <1>3, LenProperties DEF leaderIndexes, LeaderTermIndexes
 <1> QED BY <1>1, <1>3, <1>4, MaxOrZeroSubset
 
 ------------------------------------------------------------------------
 
-THEOREM Spec => []ElectionSafetyInv
-    BY InductiveInvariantInvariant, InductiveInvariantImpliesElectionSafety, PTL
+THEOREM WonUniqueInvariant == Spec => []WonUniqueInv
+BY VoteForUniqueInvariant, VoteForUniqueImpliesBlockingVotesExcludeWinner, BlockingVotesExcludeWinnerImpliesWonUnique, PTL
+
+THEOREM ActiveLeaderTermIndexInvariant == Spec => []ActiveLeaderTermIndexInv
+BY ServerVarsTypeOKInvariant, WonUniqueInvariant, ActiveLeaderWonInvariant,
+    WonUniqueAndActiveLeaderWonImpliesActiveLeaderTermIndex, PTL
+
+THEOREM ElectionSafetyInvariant == Spec => []ElectionSafetyInv
+BY LogElectionInvariant, LogVarsTypeOKInvariant, ActiveLeaderTermIndexInvariant,
+    LogElectionAndActiveLeaderTermIndexImpliesLeaderTermIndexInclusion,
+    LeaderTermIndexInclusionImpliesElectionSafety, PTL
 
 ========================================================================

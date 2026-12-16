@@ -1,6 +1,4 @@
 --------------------- MODULE proof_commitindex ----------------------
-\* proof_commitindex.tla © 2026 by Canonical Ltd. is licensed under CC BY-NC-SA 4.0.
-
 EXTENDS proof_inductiveinvariant
 
 CandidateCurrentTermFree ==
@@ -8,49 +6,55 @@ CandidateCurrentTermFree ==
         state[i] = Candidate =>
             \A index \in DOMAIN log[i]: log[i][index].term < currentTerm[i]
 
-OldCommitPhase(i) ==
-    \A index \in DOMAIN log[i]:
-        log[i][index].term = currentTerm[i] => commitIndex[i] < index
-
-CurrentCommitPhase(i) == commitIndex[i] \in AgreeIndexes(i)
-
 LeaderCommitPhaseInv ==
     \A i \in Server:
-        state[i] = Leader => OldCommitPhase(i) \/ CurrentCommitPhase(i)
+        state[i] = Leader =>
+            \A index \in DOMAIN log[i]:
+                log[i][index].term = currentTerm[i] =>
+                    \/ commitIndex[i] < index
+                    \/ commitIndex[i] \in AgreeIndexes(i)
 
-CommitPhaseInv == CandidateCurrentTermFree /\ LeaderCommitPhaseInv
-
-CommitIndexMonotonicInv ==
+LeaderNewCommitIndexBoundInv ==
     \A i \in Server:
-        state[i] = Leader /\ state'[i] = Leader =>
-            commitIndex[i] <= commitIndex'[i]
+        state[i] = Leader => commitIndex[i] <= NewCommitIndex(i)
 
-MonotonicCommitIndexInv ==
+AgreeIndexesMonotonic ==
+    \A i \in Server:
+        state[i] = Leader /\ state'[i] = Leader
+        => AgreeIndexes(i) \subseteq AgreeIndexes(i)'
+
+MonotonicCommitIndex ==
     \A i \in Server:
         commitIndex[i] <= commitIndex'[i] \/ Restart(i)
 
 ------------------------------------------------------------------------
 
-LEMMA CommitPhaseInvInit == Init => CommitPhaseInv
+LEMMA CandidateCurrentTermFreeInit == Init => CandidateCurrentTermFree
     BY ServerStatesDistinct, SMT
-    DEF Init, InitServerVars, CommitPhaseInv,
-        CandidateCurrentTermFree, LeaderCommitPhaseInv
+    DEF Init, InitServerVars, CandidateCurrentTermFree
+
+LEMMA LeaderCommitPhaseInit == Init => LeaderCommitPhaseInv
+    BY ServerStatesDistinct, SMT
+    DEF Init, InitServerVars, LeaderCommitPhaseInv
 
 LEMMA CandidateCurrentTermFreeNext ==
-    /\ TypeOK
+    /\ LogVarsTypeOK
+    /\ MsgTypeOK
+    /\ ServerVarsTypeOK
     /\ LogTermBoundInv
     /\ CandidateCurrentTermFree
     /\ [Next]_vars
     => CandidateCurrentTermFree'
 <1> USE ServerStatesDistinct
-    DEF TypeOK, ServerVarsTypeOK, LogVarsTypeOK, CandidateCurrentTermFree
+    DEF ServerVarsTypeOK, LogVarsTypeOK, CandidateCurrentTermFree
 <1>timeout. \A i \in Server:
-        /\ TypeOK
+        /\ ServerVarsTypeOK
+        /\ LogVarsTypeOK
         /\ LogTermBoundInv
         /\ CandidateCurrentTermFree
         /\ Timeout(i)
         => CandidateCurrentTermFree'
-    <2> SUFFICES ASSUME NEW i \in Server, TypeOK, LogTermBoundInv,
+    <2> SUFFICES ASSUME NEW i \in Server, ServerVarsTypeOK, LogVarsTypeOK, LogTermBoundInv,
                           CandidateCurrentTermFree, Timeout(i),
                           NEW j \in Server, state'[j] = Candidate,
                           NEW index \in DOMAIN log'[j]
@@ -70,7 +74,9 @@ LEMMA CandidateCurrentTermFreeNext ==
         BY <2>other, SMT DEF Timeout
     <2> QED BY <2>timed_out, <2>other, SMT
 <1>others.
-        /\ TypeOK
+        /\ ServerVarsTypeOK
+        /\ LogVarsTypeOK
+        /\ MsgTypeOK
         /\ CandidateCurrentTermFree
         /\ \/ UNCHANGED vars
            \/ \E i \in Server: Restart(i)
@@ -88,89 +94,73 @@ LEMMA CandidateCurrentTermFreeNext ==
         HandleAppendEntriesRequest, HandleAppendEntriesResponse, MsgTypeOK
 <1> QED BY <1>timeout, <1>others, SMT DEF Next
 
-LEMMA GrowingAgreement ==
-    \A i \in Server:
-        /\ TypeOK
-        /\ TypeOK'
-        /\ Len(log[i]) <= Len(log'[i])
-        /\ \A j \in Server: matchIndex[i][j] <= matchIndex'[i][j]
-        => AgreeIndexes(i) \subseteq AgreeIndexes(i)'
-<1> SUFFICES ASSUME NEW i \in Server, TypeOK, TypeOK',
-                      Len(log[i]) <= Len(log'[i]),
-                      \A j \in Server: matchIndex[i][j] <= matchIndex'[i][j],
+LEMMA NextContinuingLeaderLogShape ==
+    /\ LogVarsTypeOK
+    /\ MsgTypeOK
+    /\ ServerVarsTypeOK
+    => \A i \in Server:
+        /\ state[i] = Leader
+        /\ state'[i] = Leader
+        /\ [Next]_vars
+        => /\ currentTerm'[i] = currentTerm[i]
+           /\ \/ log'[i] = log[i]
+              \/ \E v \in Value:
+                 log'[i] = Append(log[i], [term |-> currentTerm[i], value |-> v])
+BY MessageFieldsTypeOK, ServerStatesDistinct
+DEF ServerVarsTypeOK, LogVarsTypeOK, MsgTypeOK, Next, vars,
+    Restart, Timeout, BecomeLeader, ClientRequest, AdvanceCommitIndex,
+    AppendEntries, LeaderStepDown, Receive, UpdateTerm, HandleMsg,
+    HandleRequestVoteRequest, HandleRequestVoteResponse,
+    HandleAppendEntriesRequest, HandleAppendEntriesResponse
+
+LEMMA AgreeIndexesMonotonicNext ==
+    /\ LogVarsTypeOK /\ LogVarsTypeOK'
+    /\ MsgTypeOK
+    /\ ServerVarsTypeOK
+    /\ LeaderVarsTypeOK /\ LeaderVarsTypeOK'
+    /\ MatchIndexMonotonic
+    /\ [Next]_vars
+    => AgreeIndexesMonotonic
+<1> SUFFICES ASSUME ServerVarsTypeOK, LeaderVarsTypeOK, LogVarsTypeOK, MsgTypeOK,
+                      LeaderVarsTypeOK', LogVarsTypeOK', MatchIndexMonotonic,
+                      [Next]_vars, NEW i \in Server,
+                      state[i] = Leader, state'[i] = Leader,
                       NEW index \in AgreeIndexes(i)
              PROVE index \in AgreeIndexes(i)'
-    BY SMT
+    BY SMT DEF AgreeIndexesMonotonic
+<1>log. Len(log[i]) <= Len(log'[i])
+    BY NextContinuingLeaderLogShape, AppendProperties, LenProperties, SMT
+    DEF LogVarsTypeOK
+<1>match. \A j \in Server: matchIndex[i][j] <= matchIndex'[i][j]
+    BY DEF MatchIndexMonotonic
 <1>types. /\ Len(log[i]) \in Nat
           /\ Len(log'[i]) \in Nat
           /\ index \in Nat
           /\ \A j \in Server:
-                 /\ matchIndex[i][j] \in Nat
-                 /\ matchIndex'[i][j] \in Nat
+             /\ matchIndex[i][j] \in Nat
+             /\ matchIndex'[i][j] \in Nat
     BY LenProperties, SMT
-    DEF TypeOK, LogVarsTypeOK, LeaderVarsTypeOK, AgreeIndexes
-<1>1. /\ Agree(i, index) \in Quorum
-       /\ index \in 1..Len(log'[i])
-       /\ Agree(i, index) \subseteq Agree(i, index)'
-       /\ Agree(i, index)' \subseteq Server
-    <2>bounds. /\ index \in 1..Len(log[i])
-               /\ Agree(i, index) \in Quorum
-        BY SMT DEF AgreeIndexes
-    <2>growth. /\ Agree(i, index) \subseteq Agree(i, index)'
-               /\ Agree(i, index)' \subseteq Server
-        BY <1>types, SMT DEF Agree
-    <2> QED BY <1>types, <2>bounds, <2>growth, SMT
-<1>2. Agree(i, index)' \in Quorum
-    BY <1>1, QuorumSuperset, SMT
-<1> QED BY <1>1, <1>2, SMT DEF AgreeIndexes
+    DEF LogVarsTypeOK, LeaderVarsTypeOK, AgreeIndexes
+<1>bounds. /\ index \in 1..Len(log'[i])
+           /\ Agree(i, index) \in Quorum
+    BY <1>log, <1>types, SMT DEF AgreeIndexes
+<1>growth. /\ Agree(i, index) \subseteq Agree(i, index)'
+           /\ Agree(i, index)' \subseteq Server
+    BY <1>match, <1>types DEF Agree
+<1>quorum. Agree(i, index)' \in Quorum
+    BY <1>bounds, <1>growth, QuorumSuperset
+<1> QED BY <1>bounds, <1>quorum DEF AgreeIndexes
 
-LEMMA ContinuingLeaderLog ==
-    \A i \in Server:
-        /\ TypeOK
-        /\ [Next]_vars
-        /\ state[i] = Leader
-        /\ state'[i] = Leader
-        => /\ currentTerm'[i] = currentTerm[i]
-           /\ \/ log'[i] = log[i]
-              \/ \E v \in Value:
-                     log'[i] = Append(log[i], [term |-> currentTerm[i], value |-> v])
-    BY MessageFieldsTypeOK, ServerStatesDistinct, SMT
-    DEF TypeOK, ServerVarsTypeOK, LogVarsTypeOK, MsgTypeOK, Next, vars,
-        Restart, Timeout, BecomeLeader, ClientRequest, AdvanceCommitIndex,
-        AppendEntries, LeaderStepDown, Receive, UpdateTerm, HandleMsg,
-        HandleRequestVoteRequest, HandleRequestVoteResponse,
-        HandleAppendEntriesRequest, HandleAppendEntriesResponse
-
-LEMMA ContinuingLeaderAgreement ==
-    \A i \in Server:
-        /\ TypeOK
-        /\ TypeOK'
-        /\ [Next]_vars
-        /\ state[i] = Leader
-        /\ state'[i] = Leader
-        => AgreeIndexes(i) \subseteq AgreeIndexes(i)'
-<1> SUFFICES ASSUME NEW i \in Server, TypeOK, TypeOK', [Next]_vars,
-                      state[i] = Leader, state'[i] = Leader
-             PROVE AgreeIndexes(i) \subseteq AgreeIndexes(i)'
-    OBVIOUS
-<1>log. Len(log[i]) <= Len(log'[i])
-    BY ContinuingLeaderLog, AppendProperties, LenProperties, SMT
-    DEF TypeOK, LogVarsTypeOK
-<1>match. \A j \in Server: matchIndex[i][j] <= matchIndex'[i][j]
-    BY MatchIndexMonotonicNext, SMT DEF MatchIndexMonotonicInv
-<1> QED BY <1>log, <1>match, GrowingAgreement, SMT
-
-LEMMA LeaderNewCommitIndexBound ==
-    \A i \in Server:
-        /\ TypeOK
-        /\ OldCommitPhase(i) \/ CurrentCommitPhase(i)
-        => commitIndex[i] <= NewCommitIndex(i)
-<1> SUFFICES ASSUME NEW i \in Server, TypeOK,
-                      OldCommitPhase(i) \/ CurrentCommitPhase(i)
+LEMMA LeaderCommitPhaseImpliesLeaderNewCommitIndexBound ==
+    /\ LogVarsTypeOK
+    /\ LeaderCommitPhaseInv
+    => LeaderNewCommitIndexBoundInv
+<1> SUFFICES ASSUME NEW i \in Server, LogVarsTypeOK,
+                      LeaderCommitPhaseInv, state[i] = Leader
              PROVE commitIndex[i] <= NewCommitIndex(i)
-    OBVIOUS
+    BY DEF LeaderNewCommitIndexBoundInv
 <1>unchanged. CASE NewCommitIndex(i) = commitIndex[i]
-    BY <1>unchanged, SMT DEF TypeOK, LogVarsTypeOK
+    BY <1>unchanged, SMT DEF LogVarsTypeOK
 <1>changed. CASE NewCommitIndex(i) # commitIndex[i]
     <2>max. /\ AgreeIndexes(i) # {}
              /\ NewCommitIndex(i) = Max(AgreeIndexes(i))
@@ -180,136 +170,137 @@ LEMMA LeaderNewCommitIndexBound ==
     <2>types. /\ log[i] \in Seq(LogEntry)
                /\ commitIndex[i] \in Nat
                /\ Max(AgreeIndexes(i)) \in Nat
-        BY <2>max, MaxAgreeIndexesTypeOK, SMT DEF TypeOK, LogVarsTypeOK
-    <2>old. OldCommitPhase(i) => commitIndex[i] < Max(AgreeIndexes(i))
-        BY <2>max, <2>types, LenProperties, SMT DEF OldCommitPhase, AgreeIndexes
-    <2>current. CurrentCommitPhase(i) => commitIndex[i] <= Max(AgreeIndexes(i))
-        BY <2>max, BoundedNatSetHasMaximum, AgreeIndexesTypeOK, SMT
-        DEF CurrentCommitPhase, Max
-    <2> QED BY <2>max, <2>old, <2>current, SMT
+        BY <2>max, MaxAgreeIndexesTypeOK, SMT DEF LogVarsTypeOK
+    <2>phase. commitIndex[i] < Max(AgreeIndexes(i))
+               \/ commitIndex[i] \in AgreeIndexes(i)
+        BY <2>max, <2>types, LenProperties, SMT
+        DEF LeaderCommitPhaseInv, AgreeIndexes
+    <2> QED BY <2>phase, <2>max, BoundedNatSetHasMaximum, AgreeIndexesTypeOK, SMT
+        DEF Max
 <1> QED BY <1>unchanged, <1>changed, SMT
 
 LEMMA LeaderCommitPhaseNext ==
-    /\ TypeOK
-    /\ TypeOK'
+    /\ LogVarsTypeOK
+    /\ MsgTypeOK
+    /\ ServerVarsTypeOK
     /\ CommitIndexBound
-    /\ CommitPhaseInv
+    /\ CandidateCurrentTermFree
+    /\ LeaderCommitPhaseInv
+    /\ AgreeIndexesMonotonic
     /\ [Next]_vars
     => LeaderCommitPhaseInv'
-<1> SUFFICES ASSUME TypeOK, TypeOK', CommitIndexBound, CommitPhaseInv,
-                      [Next]_vars, NEW i \in Server, state'[i] = Leader
-             PROVE OldCommitPhase(i)' \/ CurrentCommitPhase(i)'
-    BY SMT DEF LeaderCommitPhaseInv
+<1> SUFFICES ASSUME ServerVarsTypeOK, LogVarsTypeOK, MsgTypeOK,
+                      CommitIndexBound, CandidateCurrentTermFree, LeaderCommitPhaseInv,
+                      AgreeIndexesMonotonic,
+                      [Next]_vars, NEW i \in Server, state'[i] = Leader,
+                      NEW index \in DOMAIN log'[i],
+                      log'[i][index].term = currentTerm'[i]
+             PROVE commitIndex'[i] < index \/ commitIndex'[i] \in AgreeIndexes(i)'
+    BY DEF LeaderCommitPhaseInv
 <1>new_leader. CASE state[i] # Leader
     <2>election. /\ state[i] = Candidate
                   /\ log'[i] = log[i]
                   /\ currentTerm'[i] = currentTerm[i]
-        BY <1>new_leader, MessageFieldsTypeOK, ServerStatesDistinct, SMT
-        DEF TypeOK, ServerVarsTypeOK, LogVarsTypeOK, MsgTypeOK,
-            Next, vars, Restart, Timeout, BecomeLeader, ClientRequest,
-            AdvanceCommitIndex, AppendEntries, LeaderStepDown, Receive,
-            UpdateTerm, HandleMsg, HandleRequestVoteRequest,
-            HandleRequestVoteResponse, HandleAppendEntriesRequest,
-            HandleAppendEntriesResponse
-    <2> QED BY <2>election, SMT
-        DEF CommitPhaseInv, CandidateCurrentTermFree, OldCommitPhase
+        <3>receive. CASE \E m \in messages: Receive(m)
+            <4> PICK m \in messages: Receive(m) BY <3>receive
+            <4>dest. m.mdest \in Server BY MessageFieldsTypeOK DEF MsgTypeOK
+            <4> QED BY <1>new_leader, <4>dest, ServerStatesDistinct, SMT
+                DEF ServerVarsTypeOK, Receive, UpdateTerm, HandleMsg, HandleRequestVoteRequest,
+                    HandleRequestVoteResponse, HandleAppendEntriesRequest, HandleAppendEntriesResponse
+        <3>other. CASE ~(\E m \in messages: Receive(m))
+            BY <1>new_leader, <3>other, ServerStatesDistinct, SMT
+            DEF ServerVarsTypeOK, Next, vars, Restart, Timeout, BecomeLeader,
+                ClientRequest, AdvanceCommitIndex, AppendEntries, LeaderStepDown
+        <3> QED BY <3>receive, <3>other
+    <2> QED BY <2>election
+        DEF CandidateCurrentTermFree, ServerVarsTypeOK
 <1>continuing. CASE state[i] = Leader
     <2>agreement. AgreeIndexes(i) \subseteq AgreeIndexes(i)'
-        BY <1>continuing, ContinuingLeaderAgreement
+        BY <1>continuing DEF AgreeIndexesMonotonic
     <2>commit. \/ commitIndex'[i] = commitIndex[i]
                \/ /\ AgreeIndexes(i) # {}
                   /\ commitIndex'[i] = Max(AgreeIndexes(i))
-        BY <1>continuing, MessageFieldsTypeOK, ServerStatesDistinct, SMT
-        DEF TypeOK, ServerVarsTypeOK, LogVarsTypeOK, MsgTypeOK,
+        BY <1>continuing, MessageFieldsTypeOK, ServerStatesDistinct
+        DEF ServerVarsTypeOK, LogVarsTypeOK, MsgTypeOK,
             Next, vars, Restart, Timeout, BecomeLeader, ClientRequest,
             AdvanceCommitIndex, NewCommitIndex, AppendEntries,
             LeaderStepDown, Receive, UpdateTerm, HandleMsg,
             HandleRequestVoteRequest, HandleRequestVoteResponse,
             HandleAppendEntriesRequest, HandleAppendEntriesResponse
     <2>changed. CASE commitIndex'[i] # commitIndex[i]
-        BY <2>commit, <2>agreement, <2>changed, MaxAgreeIndexesTypeOK, SMT
-        DEF CurrentCommitPhase
+        BY <2>commit, <2>agreement, <2>changed, MaxAgreeIndexesTypeOK
     <2>unchanged. CASE commitIndex'[i] = commitIndex[i]
-        <3>old. OldCommitPhase(i) => OldCommitPhase(i)'
-            BY <1>continuing, <2>unchanged, ContinuingLeaderLog,
-                AppendProperties, LenProperties, SMT
-            DEF OldCommitPhase, CommitIndexBound, TypeOK, LogVarsTypeOK
-        <3>current. CurrentCommitPhase(i) => CurrentCommitPhase(i)'
-            BY <2>unchanged, <2>agreement, SMT DEF CurrentCommitPhase
-        <3> QED BY <3>old, <3>current, <1>continuing, SMT
-            DEF CommitPhaseInv, LeaderCommitPhaseInv
-    <2> QED BY <2>changed, <2>unchanged, SMT
-<1> QED BY <1>new_leader, <1>continuing, SMT
-
-LEMMA CommitPhaseInvNext ==
-    /\ InductiveInvariant
-    /\ CommitIndexBound
-    /\ CommitPhaseInv
-    /\ [Next]_vars
-    => CommitPhaseInv'
-    BY CandidateCurrentTermFreeNext, LeaderCommitPhaseNext, TypeOKNext, SMT
-    DEF InductiveInvariant, CommitPhaseInv
-
+        <3>entry. /\ index \in Nat
+                  /\ currentTerm'[i] = currentTerm[i]
+                  /\ \/ /\ index \in DOMAIN log[i]
+                        /\ log'[i][index] = log[i][index]
+                     \/ Len(log[i]) < index
+            BY <1>continuing, NextContinuingLeaderLogShape,
+                ClientLogEntryTypeOK, AppendProperties, LenProperties, SMT
+            DEF LogVarsTypeOK
+        <3>phase. commitIndex[i] < index \/ commitIndex[i] \in AgreeIndexes(i)
+            BY <3>entry, <1>continuing, LenProperties
+            DEF LeaderCommitPhaseInv, CommitIndexBound, LogVarsTypeOK
+        <3> QED BY <3>phase, <2>unchanged, <2>agreement
+    <2> QED BY <2>changed, <2>unchanged
+<1> QED BY <1>new_leader, <1>continuing
 
 LEMMA MonotonicCommitIndexNext ==
-    /\ TypeOK
-    /\ LeaderCommitPhaseInv
+    /\ LogVarsTypeOK
+    /\ MsgTypeOK
+    /\ LeaderNewCommitIndexBoundInv
     /\ [Next]_vars
-    => MonotonicCommitIndexInv
+    => MonotonicCommitIndex
 <1>restart. \A i \in Server:
-        /\ TypeOK
+        /\ LogVarsTypeOK
         /\ Restart(i)
-        => MonotonicCommitIndexInv
-    BY SMT DEF TypeOK, LogVarsTypeOK, Restart, MonotonicCommitIndexInv
+        => MonotonicCommitIndex
+    BY DEF LogVarsTypeOK, Restart, MonotonicCommitIndex
 <1>advance. \A i \in Server:
-        /\ TypeOK
-        /\ LeaderCommitPhaseInv
+        /\ LogVarsTypeOK
+        /\ LeaderNewCommitIndexBoundInv
         /\ AdvanceCommitIndex(i)
-        => MonotonicCommitIndexInv
-    BY LeaderNewCommitIndexBound, SMT
-    DEF TypeOK, LogVarsTypeOK, LeaderCommitPhaseInv,
-        AdvanceCommitIndex, MonotonicCommitIndexInv
+        => MonotonicCommitIndex
+    BY SMT
+    DEF LogVarsTypeOK, LeaderNewCommitIndexBoundInv,
+        AdvanceCommitIndex, MonotonicCommitIndex
 <1>receive. \A m \in messages:
-        /\ TypeOK
+        /\ LogVarsTypeOK
+        /\ MsgTypeOK
         /\ Receive(m)
-        => MonotonicCommitIndexInv
-    BY MessageFieldsTypeOK, SMT
-    DEF TypeOK, ServerVarsTypeOK, LogVarsTypeOK, MsgTypeOK,
+        => MonotonicCommitIndex
+    BY MessageFieldsTypeOK
+    DEF LogVarsTypeOK, MsgTypeOK,
         Receive, UpdateTerm, HandleMsg, HandleRequestVoteRequest,
         HandleRequestVoteResponse, HandleAppendEntriesRequest,
-        HandleAppendEntriesResponse, MonotonicCommitIndexInv
+        HandleAppendEntriesResponse, MonotonicCommitIndex
 <1>others.
-        /\ TypeOK
+        /\ LogVarsTypeOK
         /\ \/ UNCHANGED vars
            \/ \E i \in Server: Timeout(i)
            \/ \E i \in Server: BecomeLeader(i)
            \/ \E i \in Server, v \in Value: ClientRequest(i, v)
            \/ \E i, j \in Server: AppendEntries(i, j)
            \/ \E i \in Server: LeaderStepDown(i)
-        => MonotonicCommitIndexInv
-    BY SMT
-    DEF TypeOK, LogVarsTypeOK, vars, Timeout, BecomeLeader,
-        ClientRequest, AppendEntries, LeaderStepDown, MonotonicCommitIndexInv
-<1> QED BY <1>restart, <1>advance, <1>receive, <1>others, SMT DEF Next
-
-LEMMA CommitIndexMonotonicNext ==
-    /\ TypeOK
-    /\ LeaderCommitPhaseInv
-    /\ [Next]_vars
-    => CommitIndexMonotonicInv
-    BY MonotonicCommitIndexNext, ServerStatesDistinct, SMT
-    DEF CommitIndexMonotonicInv, MonotonicCommitIndexInv,
-        Restart, TypeOK, ServerVarsTypeOK
+        => MonotonicCommitIndex
+    BY DEF LogVarsTypeOK, vars, Timeout, BecomeLeader,
+        ClientRequest, AppendEntries, LeaderStepDown, MonotonicCommitIndex
+<1> QED BY <1>restart, <1>advance, <1>receive, <1>others DEF Next
 
 ------------------------------------------------------------------------
 
 THEOREM CandidateCurrentTermFreeInvariant == Spec => []CandidateCurrentTermFree
-<1>init. Init => CandidateCurrentTermFree
-    BY CommitPhaseInvInit DEF CommitPhaseInv
-<1>next. InductiveInvariant /\ CandidateCurrentTermFree /\ [Next]_vars
-         => CandidateCurrentTermFree'
-    BY CandidateCurrentTermFreeNext DEF InductiveInvariant
-<1> QED BY <1>init, <1>next, InductiveInvariantInvariant, PTL DEF Spec
+    BY CandidateCurrentTermFreeInit, CandidateCurrentTermFreeNext,
+        ServerVarsTypeOKInvariant, LogVarsTypeOKInvariant,
+        MsgTypeOKInvariant, LogTermBoundInvariant, PTL DEF Spec
 
+THEOREM AgreeIndexesMonotonicProperty == Spec => [][AgreeIndexesMonotonic]_vars
+<1>match. Spec => [][MatchIndexMonotonic]_vars
+    <2>stutter. LeaderVarsTypeOK /\ UNCHANGED vars => MatchIndexMonotonic
+        BY SMT DEF LeaderVarsTypeOK, MatchIndexMonotonic, vars
+    <2> QED BY <2>stutter, MatchIndexMonotonicProperty, LeaderVarsTypeOKInvariant, PTL
+<1> QED BY <1>match, AgreeIndexesMonotonicNext,
+    ServerVarsTypeOKInvariant, LeaderVarsTypeOKInvariant,
+    LogVarsTypeOKInvariant, MsgTypeOKInvariant, PTL DEF Spec
 
 =====================================================================
