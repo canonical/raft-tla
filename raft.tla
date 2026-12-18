@@ -15,8 +15,7 @@
 \* Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0).
 \* Modifications: Incorporated system invariants from the original specification and subsequently modified them for dqlite.
 
-EXTENDS Naturals, FiniteSets, Sequences, SequenceTheorems, TLC, TLAPS,
-        FiniteSetTheorems
+EXTENDS Naturals, FiniteSets, Sequences, TLC
 
 \* The set of server IDs
 CONSTANTS Server
@@ -179,6 +178,17 @@ Timeout(i) ==
     /\ UNCHANGED (* leaderVars *) <<nextIndex, matchIndex>>
     /\ UNCHANGED (* logVars *) <<log, commitIndex>>
 
+LogUpToDate(i, m) ==
+    \/ m.mlastLogTerm > LastTerm(log[i])
+    \/ /\ m.mlastLogTerm = LastTerm(log[i])
+       /\ m.mlastLogIndex >= Len(log[i])
+
+VoteGrant(i, j, m) ==
+    /\ LogUpToDate(i, m)
+    /\ \/ m.mterm > currentTerm[i]
+       \/ /\ m.mterm = currentTerm[i]
+          /\ votedFor[i] \in {Nil, j}
+
 \* Leader i sends j an AppendEntries request containing up to 1 entry.
 \* While implementations may want to send more than 1 at a time, this spec uses
 \* just 1 because it minimizes atomic regions without loss of generality.
@@ -284,12 +294,7 @@ LeaderStepDown(i) ==
 \* Server i receives a RequestVote request from server j with
 \* m.mterm <= currentTerm[i].
 HandleRequestVoteRequest(i, j, m) ==
-    LET logOk == \/ m.mlastLogTerm > LastTerm(log[i])
-                 \/ /\ m.mlastLogTerm = LastTerm(log[i])
-                    /\ m.mlastLogIndex >= Len(log[i])
-        grant == /\ m.mterm = currentTerm[i]
-                 /\ logOk
-                 /\ votedFor[i] \in {Nil, j}
+    LET grant == VoteGrant(i, j, m)
     IN /\ m.mterm <= currentTerm[i]
        /\ \/ grant  /\ votedFor' = [votedFor EXCEPT ![i] = j]
           \/ ~grant /\ UNCHANGED votedFor
