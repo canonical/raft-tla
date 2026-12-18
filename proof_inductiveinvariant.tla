@@ -1,4 +1,6 @@
 ------------------ MODULE proof_inductiveinvariant --------------------
+\* proof_inductiveinvariant.tla © 2026 by Canonical Ltd. is licensed under CC BY-NC-SA 4.0.
+
 EXTENDS raft, SequenceTheorems, TLAPS, FiniteSetTheorems, proof_library
 LOCAL INSTANCE NaturalsInduction
 

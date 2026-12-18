@@ -1,4 +1,6 @@
 --------------------- MODULE proof_electionsafety ----------------------
+\* proof_electionsafety.tla © 2026 by Canonical Ltd. is licensed under CC BY-NC-SA 4.0.
+
 EXTENDS proof_inductiveinvariant
 
 \* Only one side needs a quorum: blocking support excludes any other winner.

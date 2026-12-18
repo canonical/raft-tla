@@ -1,3 +1,5 @@
+<!-- raft_proof.md © 2026 by Canonical Ltd. is licensed under CC BY-NC-SA 4.0. -->
+
 The spec does not use history variables. Election and replication histories are
 reconstructed from the set of all messages ever sent. An only-growing set is
 used to model the network as it models reorderings, losing messages (never

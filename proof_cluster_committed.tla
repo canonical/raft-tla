@@ -1,4 +1,6 @@
 --------------- MODULE proof_cluster_committed ----------------
+\* proof_cluster_committed.tla © 2026 by Canonical Ltd. is licensed under CC BY-NC-SA 4.0.
+
 EXTENDS proof_log_matching_inv, proof_log_term_monotonic, proof_commitindex
 
 USE ServerStatesDistinct, MessageTypesDistinct

@@ -1,4 +1,6 @@
 ---------------- MODULE proof_raft_safety ----------------
+\* proof_raft_safety.tla © 2026 by Canonical Ltd. is licensed under CC BY-NC-SA 4.0.
+
 EXTENDS proof_cluster_committed
 
 AgreedPrefix(prefix) ==

@@ -1,4 +1,5 @@
 ------------------ MODULE proof_library --------------------
+\* proof_library.tla © 2026 by Canonical Ltd. is licensed under CC BY-NC-SA 4.0.
 
 EXTENDS raft, TLAPS, SequenceTheorems, FiniteSetTheorems
 

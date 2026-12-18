@@ -15,6 +15,7 @@ proven results.
 - The remaining `proof_*.tla` modules cover election safety, leader uniqueness,
   log matching, term ordering, commit indices, quorum agreement, committed
   log consistency, and leader completeness.
+- `raft_proof.md`: a high-level English description of the proof strategy.
 
 ## Disclaimer on AI
 

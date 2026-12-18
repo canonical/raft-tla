@@ -1,4 +1,6 @@
 ------------------ MODULE proof_log_matching_inv --------------------
+\* proof_log_matching_inv.tla © 2026 by Canonical Ltd. is licensed under CC BY-NC-SA 4.0.
+
 EXTENDS proof_electionsafety
 LOCAL INSTANCE NaturalsInduction
 
