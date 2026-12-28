@@ -215,7 +215,14 @@ LEMMA ActiveLeaderTermIndexImpliesActiveLeaderFreshHistoricalKey ==
 <1>owner. \E owner \in Server: TermOwner(owner, edge.term, edge.index)
     BY DEF HistoricalEntryEdges, AppendRequests, LogEntryEdge, RequestEntryEdge,
         LogElectionInv, MessageElectionInv
-<1> QED BY <1>owner, LenProperties DEF LogVarsTypeOK, ActiveLeaderTermIndexInv, LogHasTermAt
+<1>atIndex. LogHasTermAt(leader, edge.term, edge.index)
+    BY ONLY <1>owner, ActiveLeaderTermIndexInv,
+        leader \in Server, state[leader] = Leader, edge.term = currentTerm[leader]
+    DEF ActiveLeaderTermIndexInv
+<1>domain. DOMAIN log[leader] = 1..Len(log[leader]) /\ Len(log[leader]) \in Nat
+    BY ONLY LogVarsTypeOK, leader \in Server, LenProperties DEF LogVarsTypeOK
+<1> QED BY ONLY <1>atIndex, <1>domain, edge.index = Len(log[leader]) + 1, SMT
+    DEF LogHasTermAt
 
 LEMMA AppendRetainsLogEntryEdge ==
     \A entries \in Seq(LogEntry), entry \in LogEntry:
@@ -372,10 +379,15 @@ LEMMA AppendEntriesHistoricalEntryEdgesShape ==
             BY <2>2, AppendEntriesPayloadOffsetShape DEF AppendEntriesMessage
         <3>index. request.mprevLogIndex + offset = nextIndex[i][j]
             BY <2>2, <3>payload, SMT DEF LeaderVarsTypeOK, AppendEntriesMessage
+        <3>positive. nextIndex[i][j] \in Nat \ {0}
+            BY ONLY LeaderVarsTypeOK, i \in Server, j \in Server DEF LeaderVarsTypeOK
+        <3>previous. request.mprevLogTerm =
+            IF nextIndex[i][j] = 1 THEN 0 ELSE log[i][nextIndex[i][j] - 1].term
+            BY ONLY <2>2, <3>positive, SMT
+            DEF AppendEntriesMessage, AppendEntriesPrevLogTerm
         <3>edge. RequestEntryEdge(request, offset) = LogEntryEdge(log[i], nextIndex[i][j])
-            BY <2>2, <3>payload, <3>index, SMT
-            DEF LeaderVarsTypeOK, AppendEntriesMessage, AppendEntriesPrevLogTerm,
-                RequestEntryEdge, LogEntryEdge
+            BY ONLY <3>payload, <3>index, <3>previous
+            DEF RequestEntryEdge, LogEntryEdge
         <3> QED BY <3>payload, <3>edge DEF HistoricalEntryEdges
     <2> QED BY <1>1, <2>1, <2>2
 <1> QED BY <1>2, <1>3 DEF HistoricalEntryEdges

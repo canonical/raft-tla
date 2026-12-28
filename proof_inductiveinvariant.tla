@@ -344,7 +344,21 @@ LEMMA LeaderVarsTypeOKNext ==
                 /\ Len(log[i]) \in Nat
                 /\ Len(log[i]) + 1 \in Nat \ {0}
         BY LenProperties DEF TypeOK, LogVarsTypeOK
-    <2> QED BY ONLY <2>length, SMT DEF TypeOK, LeaderVarsTypeOK, BecomeLeader
+    <2> SUFFICES ASSUME NEW i \in Server, TypeOK, BecomeLeader(i)
+                 PROVE LeaderVarsTypeOK'
+        OBVIOUS
+    <2>next. nextIndex' = [nextIndex EXCEPT ![i] =
+                              [j \in Server |-> Len(log[i]) + 1]]
+        BY DEF BecomeLeader
+    <2>match. matchIndex' = [matchIndex EXCEPT ![i] = [j \in Server |-> 0]]
+        BY DEF BecomeLeader
+    <2>next_type. nextIndex' \in [Server -> [Server -> Nat \ {0}]]
+        BY ONLY <2>next, <2>length, i \in Server,
+                nextIndex \in [Server -> [Server -> Nat \ {0}]], TypeOK, SMT
+    <2>match_type. matchIndex' \in [Server -> [Server -> Nat]]
+        BY ONLY <2>match, i \in Server,
+                matchIndex \in [Server -> [Server -> Nat]], SMT
+    <2> QED BY <2>next_type, <2>match_type DEF LeaderVarsTypeOK
 <1>receive. \A m \in messages:
         TypeOK /\ Receive(m) => LeaderVarsTypeOK'
     <2>response. \A m \in messages:
@@ -352,10 +366,41 @@ LEMMA LeaderVarsTypeOKNext ==
         /\ m.mtype = AppendEntriesResponse
         /\ HandleAppendEntriesResponse(m.mdest, m.msource, m)
         => LeaderVarsTypeOK'
-        BY ONLY MaxTypeOK, MessageTypesDistinct, SMT
-        DEF TypeOK, MsgTypeOK, LeaderVarsTypeOK, HandleAppendEntriesResponse,
-            Message, RequestVoteRequestMessage, RequestVoteResponseMessage,
-            AppendEntriesRequestMessage, AppendEntriesResponseMessage
+        <3> SUFFICES ASSUME NEW m \in messages, TypeOK,
+                            m.mtype = AppendEntriesResponse,
+                            HandleAppendEntriesResponse(m.mdest, m.msource, m)
+                     PROVE LeaderVarsTypeOK'
+            OBVIOUS
+        <3>fields. /\ m.mdest \in Server /\ m.msource \in Server
+                    /\ m.mmatchIndex \in Nat
+            BY MessageFieldsTypeOK DEF TypeOK, MsgTypeOK
+        <3>indexes. /\ nextIndex[m.mdest][m.msource] \in Nat \ {0}
+                     /\ matchIndex[m.mdest][m.msource] \in Nat
+            BY <3>fields DEF TypeOK, LeaderVarsTypeOK
+        <3>backtrack. Max({nextIndex[m.mdest][m.msource] - 1,
+                          matchIndex[m.mdest][m.msource] + 1}) \in Nat \ {0}
+            BY ONLY <3>indexes, MaxTypeOK, SMT
+        <3>success. CASE m.msuccess
+            <4>shape. \/ UNCHANGED <<nextIndex, matchIndex>>
+                       \/ /\ nextIndex' = [nextIndex EXCEPT
+                                              ![m.mdest][m.msource] = m.mmatchIndex + 1]
+                          /\ matchIndex' = [matchIndex EXCEPT
+                                               ![m.mdest][m.msource] = m.mmatchIndex]
+                BY <3>success DEF HandleAppendEntriesResponse
+            <4>next. nextIndex' \in [Server -> [Server -> Nat \ {0}]]
+                BY ONLY <3>fields, <4>shape,
+                        nextIndex \in [Server -> [Server -> Nat \ {0}]], SMT
+            <4>match. matchIndex' \in [Server -> [Server -> Nat]]
+                BY ONLY <3>fields, <4>shape,
+                        matchIndex \in [Server -> [Server -> Nat]], SMT
+            <4> QED BY <4>next, <4>match DEF LeaderVarsTypeOK
+        <3>failure. CASE ~m.msuccess
+            <4> QED BY ONLY <3>fields, <3>backtrack, <3>failure,
+                    nextIndex \in [Server -> [Server -> Nat \ {0}]],
+                    matchIndex \in [Server -> [Server -> Nat]],
+                    HandleAppendEntriesResponse(m.mdest, m.msource, m), SMT
+                DEF HandleAppendEntriesResponse, LeaderVarsTypeOK
+        <3> QED BY <3>success, <3>failure
     <2> QED BY <2>response, <1>frame
         DEF Receive, UpdateTerm, HandleMsg, HandleRequestVoteRequest,
             HandleRequestVoteResponse, HandleAppendEntriesRequest
@@ -535,14 +580,40 @@ LEMMA MatchIndexBelowNextIndexNext ==
     /\ MatchIndexBelowNextIndex
     /\ [Next]_vars
     => MatchIndexBelowNextIndex'
+<1> USE DEF TypeOK, LeaderVarsTypeOK
 <1>stutter. MatchIndexBelowNextIndex /\ UNCHANGED vars
         => MatchIndexBelowNextIndex'
     BY UnchangedLeaderVarsPreservesMatchIndexBelowNextIndex DEF vars
 <1>restart. \A i \in Server:
         TypeOK /\ MatchIndexBelowNextIndex /\ Restart(i)
         => MatchIndexBelowNextIndex'
-    BY SMT
-    DEF Restart, MatchIndexBelowNextIndex, TypeOK, LeaderVarsTypeOK
+    <2> SUFFICES ASSUME NEW i \in Server, TypeOK,
+                        MatchIndexBelowNextIndex, Restart(i)
+                 PROVE MatchIndexBelowNextIndex'
+        OBVIOUS
+    <2>shape. /\ nextIndex' = [nextIndex EXCEPT ![i] = [j \in Server |-> 1]]
+               /\ matchIndex' = [matchIndex EXCEPT ![i] = [j \in Server |-> 0]]
+        BY DEF Restart
+    <2> SUFFICES ASSUME NEW leader \in Server, NEW peer \in Server
+                 PROVE matchIndex'[leader][peer] < nextIndex'[leader][peer]
+        BY DEF MatchIndexBelowNextIndex
+    <2>same. CASE leader = i
+        <3>entries. /\ matchIndex'[leader][peer] = 0
+                     /\ nextIndex'[leader][peer] = 1
+            BY ONLY <2>shape, <2>same, i \in Server, peer \in Server,
+                    nextIndex \in [Server -> [Server -> Nat \ {0}]],
+                    matchIndex \in [Server -> [Server -> Nat]], SMT
+        <3> QED BY ONLY <3>entries, SMT
+    <2>other. CASE leader # i
+        <3>entries. /\ matchIndex'[leader][peer] = matchIndex[leader][peer]
+                     /\ nextIndex'[leader][peer] = nextIndex[leader][peer]
+            BY ONLY <2>shape, <2>other, leader \in Server, peer \in Server,
+                    nextIndex \in [Server -> [Server -> Nat \ {0}]],
+                    matchIndex \in [Server -> [Server -> Nat]], SMT
+        <3>bound. matchIndex[leader][peer] < nextIndex[leader][peer]
+            BY DEF MatchIndexBelowNextIndex
+        <3> QED BY ONLY <3>entries, <3>bound
+    <2> QED BY <2>same, <2>other
 <1>timeout. \A i \in Server:
         MatchIndexBelowNextIndex /\ Timeout(i)
         => MatchIndexBelowNextIndex'
@@ -550,9 +621,20 @@ LEMMA MatchIndexBelowNextIndexNext ==
 <1>leader. \A i \in Server:
         TypeOK /\ MatchIndexBelowNextIndex /\ BecomeLeader(i)
         => MatchIndexBelowNextIndex'
-    BY LenProperties, SMT
-    DEF BecomeLeader, MatchIndexBelowNextIndex, TypeOK, LogVarsTypeOK,
-        LeaderVarsTypeOK
+    <2> SUFFICES ASSUME NEW i \in Server, TypeOK,
+                        MatchIndexBelowNextIndex, BecomeLeader(i)
+                 PROVE MatchIndexBelowNextIndex'
+        OBVIOUS
+    <2>length. Len(log[i]) \in Nat
+        BY LenProperties DEF TypeOK, LogVarsTypeOK
+    <2>shape. /\ nextIndex' = [nextIndex EXCEPT
+                                 ![i] = [j \in Server |-> Len(log[i]) + 1]]
+               /\ matchIndex' = [matchIndex EXCEPT ![i] = [j \in Server |-> 0]]
+        BY DEF BecomeLeader
+    <2> QED BY ONLY <2>shape, <2>length, i \in Server, MatchIndexBelowNextIndex,
+            nextIndex \in [Server -> [Server -> Nat \ {0}]],
+            matchIndex \in [Server -> [Server -> Nat]], TypeOK, SMT
+        DEF MatchIndexBelowNextIndex
 <1>client_request. \A i \in Server, v \in Value:
         MatchIndexBelowNextIndex /\ ClientRequest(i, v)
         => MatchIndexBelowNextIndex'
@@ -604,9 +686,62 @@ LEMMA MatchIndexBelowNextIndexNext ==
             /\ m.mtype = AppendEntriesResponse
             /\ HandleAppendEntriesResponse(m.mdest, m.msource, m)
             => MatchIndexBelowNextIndex'
-        BY MessageFieldsTypeOK, MaxTypeOK, SMT
-        DEF HandleAppendEntriesResponse, MatchIndexBelowNextIndex,
-            TypeOK, MsgTypeOK, LeaderVarsTypeOK
+        <3> SUFFICES ASSUME NEW m \in messages, TypeOK,
+                            MatchIndexBelowNextIndex,
+                            m.mtype = AppendEntriesResponse,
+                            HandleAppendEntriesResponse(m.mdest, m.msource, m)
+                     PROVE MatchIndexBelowNextIndex'
+            OBVIOUS
+        <3>fields. /\ m.mdest \in Server /\ m.msource \in Server
+                    /\ m.mmatchIndex \in Nat
+            BY MessageFieldsTypeOK DEF TypeOK, MsgTypeOK
+        <3>indexes. /\ nextIndex[m.mdest][m.msource] \in Nat \ {0}
+                     /\ matchIndex[m.mdest][m.msource] \in Nat
+            BY <3>fields DEF TypeOK, LeaderVarsTypeOK
+        <3>backtrack. matchIndex[m.mdest][m.msource] <
+            Max({nextIndex[m.mdest][m.msource] - 1,
+                 matchIndex[m.mdest][m.msource] + 1})
+            BY ONLY <3>indexes, MaxTypeOK, SMT
+        <3>shape.
+            \/ UNCHANGED <<nextIndex, matchIndex>>
+            \/ /\ nextIndex' = [nextIndex EXCEPT
+                                   ![m.mdest][m.msource] = m.mmatchIndex + 1]
+               /\ matchIndex' = [matchIndex EXCEPT
+                                    ![m.mdest][m.msource] = m.mmatchIndex]
+            \/ /\ nextIndex' = [nextIndex EXCEPT ![m.mdest][m.msource] =
+                       Max({nextIndex[m.mdest][m.msource] - 1,
+                            matchIndex[m.mdest][m.msource] + 1})]
+               /\ UNCHANGED matchIndex
+            BY DEF HandleAppendEntriesResponse
+        <3> SUFFICES ASSUME NEW leader \in Server, NEW peer \in Server
+                     PROVE matchIndex'[leader][peer] < nextIndex'[leader][peer]
+            BY DEF MatchIndexBelowNextIndex
+        <3>same. CASE leader = m.mdest /\ peer = m.msource
+            <4>entries.
+                \/ /\ matchIndex'[leader][peer] = matchIndex[leader][peer]
+                   /\ nextIndex'[leader][peer] = nextIndex[leader][peer]
+                \/ /\ matchIndex'[leader][peer] = m.mmatchIndex
+                   /\ nextIndex'[leader][peer] = m.mmatchIndex + 1
+                \/ /\ matchIndex'[leader][peer] = matchIndex[leader][peer]
+                   /\ nextIndex'[leader][peer] =
+                       Max({nextIndex[leader][peer] - 1, matchIndex[leader][peer] + 1})
+                BY ONLY <3>shape, <3>same, <3>fields,
+                        nextIndex \in [Server -> [Server -> Nat \ {0}]],
+                        matchIndex \in [Server -> [Server -> Nat]], SMT
+            <4>bound. matchIndex[leader][peer] < nextIndex[leader][peer]
+                BY DEF MatchIndexBelowNextIndex
+            <4> QED BY ONLY <4>entries, <4>bound, <3>fields, <3>backtrack, <3>same, SMT
+        <3>other. CASE leader # m.mdest \/ peer # m.msource
+            <4>entries. /\ matchIndex'[leader][peer] = matchIndex[leader][peer]
+                         /\ nextIndex'[leader][peer] = nextIndex[leader][peer]
+                BY ONLY <3>shape, <3>other, <3>fields,
+                        leader \in Server, peer \in Server,
+                        nextIndex \in [Server -> [Server -> Nat \ {0}]],
+                        matchIndex \in [Server -> [Server -> Nat]], SMT
+            <4>bound. matchIndex[leader][peer] < nextIndex[leader][peer]
+                BY DEF MatchIndexBelowNextIndex
+            <4> QED BY ONLY <4>entries, <4>bound
+        <3> QED BY <3>same, <3>other
     <2> QED BY <2>update_term, <2>request_vote_request,
         <2>request_vote_response, <2>append_entries_request,
         <2>append_entries_response
@@ -643,12 +778,60 @@ LEMMA AcknowledgedNextIndexInvNext ==
         BY MessageFieldsTypeOK, SMT DEF MsgTypeOK
     <2>advance. CASE /\ m.msuccess
                      /\ m.mmatchIndex > matchIndex[m.mdest][m.msource]
-        BY <2>advance, <2>types, SMT DEF HandleAppendEntriesResponse
+        <3>shape. /\ nextIndex' = [nextIndex EXCEPT
+                                     ![m.mdest][m.msource] = m.mmatchIndex + 1]
+                  /\ matchIndex' = [matchIndex EXCEPT
+                                      ![m.mdest][m.msource] = m.mmatchIndex]
+                  /\ UNCHANGED state
+            BY <2>advance DEF HandleAppendEntriesResponse
+        <3> SUFFICES ASSUME NEW leader \in Server, NEW peer \in Server,
+                            state'[leader] = Leader, matchIndex'[leader][peer] # 0
+                     PROVE nextIndex'[leader][peer] = matchIndex'[leader][peer] + 1
+            BY DEF AcknowledgedNextIndexInv
+        <3>same. CASE leader = m.mdest /\ peer = m.msource
+            <4>entries. /\ nextIndex'[leader][peer] = m.mmatchIndex + 1
+                         /\ matchIndex'[leader][peer] = m.mmatchIndex
+                BY ONLY <3>shape, <3>same, <2>types,
+                        nextIndex \in [Server -> [Server -> Nat \ {0}]],
+                        matchIndex \in [Server -> [Server -> Nat]], SMT
+            <4> QED BY ONLY <4>entries
+        <3>other. CASE leader # m.mdest \/ peer # m.msource
+            <4>entries. /\ nextIndex'[leader][peer] = nextIndex[leader][peer]
+                         /\ matchIndex'[leader][peer] = matchIndex[leader][peer]
+                         /\ state'[leader] = state[leader]
+                BY ONLY <3>shape, <3>other, <2>types,
+                        leader \in Server, peer \in Server,
+                        nextIndex \in [Server -> [Server -> Nat \ {0}]],
+                        matchIndex \in [Server -> [Server -> Nat]], SMT
+            <4>bound. nextIndex[leader][peer] = matchIndex[leader][peer] + 1
+                BY <4>entries DEF AcknowledgedNextIndexInv
+            <4> QED BY ONLY <4>entries, <4>bound
+        <3> QED BY <3>same, <3>other
     <2>keep. CASE /\ m.msuccess
                   /\ m.mmatchIndex <= matchIndex[m.mdest][m.msource]
         BY <2>keep, <2>types, SMT DEF HandleAppendEntriesResponse
     <2>backtrack. CASE ~m.msuccess
-        BY <2>backtrack, <2>types, SMT DEF HandleAppendEntriesResponse, Max
+        <3>indexes. /\ nextIndex[m.mdest][m.msource] \in Nat \ {0}
+                     /\ matchIndex[m.mdest][m.msource] \in Nat
+            BY <2>types DEF TypeOK, LeaderVarsTypeOK
+        <3>acknowledged. matchIndex[m.mdest][m.msource] # 0 =>
+            nextIndex[m.mdest][m.msource] = matchIndex[m.mdest][m.msource] + 1
+            BY <2>types DEF HandleAppendEntriesResponse, AcknowledgedNextIndexInv
+        <3>maximum. matchIndex[m.mdest][m.msource] # 0 =>
+            Max({nextIndex[m.mdest][m.msource] - 1,
+                 matchIndex[m.mdest][m.msource] + 1}) =
+                    matchIndex[m.mdest][m.msource] + 1
+            BY ONLY <3>indexes, <3>acknowledged, MaxTypeOK, MaxUpperBound, SMT
+        <3>shape. /\ nextIndex' = [nextIndex EXCEPT ![m.mdest][m.msource] =
+                          Max({nextIndex[m.mdest][m.msource] - 1,
+                               matchIndex[m.mdest][m.msource] + 1})]
+                  /\ UNCHANGED <<matchIndex, state>>
+            BY <2>backtrack DEF HandleAppendEntriesResponse
+        <3> QED BY ONLY <2>types, <3>shape, <3>maximum,
+                AcknowledgedNextIndexInv,
+                nextIndex \in [Server -> [Server -> Nat \ {0}]],
+                matchIndex \in [Server -> [Server -> Nat]], SMT
+            DEF AcknowledgedNextIndexInv
     <2> QED BY <2>advance, <2>keep, <2>backtrack, <2>types, SMT
 <1>receive. CASE \E m \in messages: Receive(m)
     <2> SUFFICES ASSUME NEW m \in messages, Receive(m) PROVE AcknowledgedNextIndexInv'
@@ -685,12 +868,17 @@ LEMMA ClientRequestLogLengthsShape ==
                     ServerVarsTypeOK, LogVarsTypeOK, ClientRequest(i, v), NEW k \in Server
              PROVE Len(log[k]) <= Len(log'[k])
     OBVIOUS
-<1>same_server. CASE k = i
-    BY <1>same_server, ClientLogEntryTypeOK, AppendProperties, LenProperties
-    DEF ClientRequest, LogVarsTypeOK
-<1>other_server. CASE k # i
-    BY <1>other_server DEF ClientRequest, LogVarsTypeOK
-<1> QED BY <1>same_server, <1>other_server
+<1>types. /\ log[i] \in Seq(LogEntry)
+           /\ [term |-> currentTerm[i], value |-> v] \in LogEntry
+    BY ClientLogEntryTypeOK DEF LogVarsTypeOK
+<1>length. Len(Append(log[i], [term |-> currentTerm[i], value |-> v])) =
+                Len(log[i]) + 1
+    BY ONLY <1>types, AppendProperties
+<1>shape. log' = [log EXCEPT ![i] =
+                    Append(log[i], [term |-> currentTerm[i], value |-> v])]
+    BY DEF ClientRequest
+<1> QED BY ONLY <1>shape, <1>length, i \in Server, k \in Server,
+        LogVarsTypeOK, LenProperties, SMT DEF LogVarsTypeOK
 
 LEMMA TimeoutCurrentTermShape ==
     ServerVarsTypeOK => \A i \in Server:
@@ -1115,7 +1303,33 @@ LEMMA NextIndexBoundNext ==
     DEF Timeout, NextIndexBound
 <1>leader. \A i \in Server:
         NextIndexBound /\ TypeOK /\ BecomeLeader(i) => NextIndexBound'
-    BY LenProperties, SMTT(20) DEF BecomeLeader
+    <2> SUFFICES ASSUME NEW i \in Server, NextIndexBound, TypeOK,
+                        BecomeLeader(i), NEW server \in Server, NEW peer \in Server,
+                        state'[server] = Leader
+                 PROVE /\ nextIndex'[server][peer] <= Len(log'[server]) + 1
+                       /\ matchIndex'[server][peer] <= Len(log'[server])
+        BY DEF NextIndexBound
+    <2>shape. /\ nextIndex' = [nextIndex EXCEPT
+                                 ![i] = [j \in Server |-> Len(log[i]) + 1]]
+               /\ matchIndex' = [matchIndex EXCEPT ![i] = [j \in Server |-> 0]]
+               /\ state' = [state EXCEPT ![i] = Leader]
+               /\ UNCHANGED log
+        BY DEF BecomeLeader
+    <2>length. Len(log[i]) \in Nat
+        BY LenProperties
+    <2>same. CASE server = i
+        BY ONLY <2>shape, <2>length, <2>same, i \in Server, peer \in Server,
+                nextIndex \in [Server -> [Server -> Nat \ {0}]],
+                matchIndex \in [Server -> [Server -> Nat]], SMT
+    <2>other. CASE server # i
+        <3>bound. /\ nextIndex[server][peer] <= Len(log[server]) + 1
+                   /\ matchIndex[server][peer] <= Len(log[server])
+            BY <2>shape, <2>other, NextIndexBound
+        <3> QED BY ONLY <2>shape, <2>other, <3>bound,
+                server \in Server, peer \in Server, i \in Server,
+                nextIndex \in [Server -> [Server -> Nat \ {0}]],
+                matchIndex \in [Server -> [Server -> Nat]], SMT
+    <2> QED BY <2>same, <2>other
 <1>client_request. \A i \in Server, v \in Value:
         NextIndexBound /\ TypeOK /\ LogVarsTypeOK' /\ ClientRequest(i, v) => NextIndexBound'
     <2> SUFFICES ASSUME NEW i \in Server, NEW v \in Value, TypeOK, NextIndexBound,
@@ -1200,11 +1414,38 @@ LEMMA NextIndexBoundNext ==
                    PROVE  /\ nextIndex'[i][j] <= Len(log'[i]) + 1
                           /\ matchIndex'[i][j] <= Len(log'[i])
             BY DEF NextIndexBound
+        <3>fields. /\ m.mdest \in Server /\ m.msource \in Server
+                    /\ m.mmatchIndex \in Nat
+            BY MessageFieldsTypeOK DEF TypeOK, MsgTypeOK
+        <3>old_bound. /\ nextIndex[i][j] <= Len(log[i]) + 1
+                       /\ matchIndex[i][j] <= Len(log[i])
+            BY NextIndexBound DEF HandleAppendEntriesResponse
+        <3>response_bound. m.mmatchIndex <= Len(log[m.mdest])
+            BY <3>fields, ResponseIndexBound DEF HandleAppendEntriesResponse
+        <3>frame. UNCHANGED <<log, state>>
+            BY DEF HandleAppendEntriesResponse
         <3>changed_server. CASE i = m.mdest
             <4>success. CASE m.msuccess
-                BY <3>changed_server, <4>success, MessageFieldsTypeOK
-                DEF HandleAppendEntriesResponse, TypeOK,
-                    MsgTypeOK, ResponseIndexBound
+                <5>shape. \/ UNCHANGED <<nextIndex, matchIndex>>
+                           \/ /\ nextIndex' = [nextIndex EXCEPT
+                                                  ![m.mdest][m.msource] = m.mmatchIndex + 1]
+                              /\ matchIndex' = [matchIndex EXCEPT
+                                                   ![m.mdest][m.msource] = m.mmatchIndex]
+                    BY <4>success DEF HandleAppendEntriesResponse
+                <5>entries.
+                    \/ /\ nextIndex'[i][j] = nextIndex[i][j]
+                       /\ matchIndex'[i][j] = matchIndex[i][j]
+                    \/ /\ nextIndex'[i][j] = m.mmatchIndex + 1
+                       /\ matchIndex'[i][j] = m.mmatchIndex
+                    BY ONLY <5>shape, <3>fields, <3>changed_server,
+                            i \in Server, j \in Server,
+                            nextIndex \in [Server -> [Server -> Nat \ {0}]],
+                            matchIndex \in [Server -> [Server -> Nat]], SMT
+                <5>length. Len(log[i]) \in Nat
+                    BY LenProperties
+                <5> QED BY ONLY <5>entries, <5>length, <3>old_bound,
+                        <3>response_bound, <3>frame, <3>changed_server,
+                        <3>fields, SMT
             <4>failure. CASE ~m.msuccess
                 <5>same_source. CASE j = m.msource
                     <6>log. log'[i] = log[i]
@@ -1232,8 +1473,16 @@ LEMMA NextIndexBoundNext ==
                             BY <7>match_less, <7>next_bound,
                                 NatLtLeqPlusOne, SMT
                             DEF TypeOK, LeaderVarsTypeOK, LogVarsTypeOK
-                        <7> QED BY <7>next_bound, <7>match_bound,
-                            MaxUpperBound, LenProperties, SMT
+                        <7>types. /\ nextIndex[i][j] \in Nat
+                                   /\ Len(log[i]) \in Nat
+                                   /\ nextIndex[i][j] - 1 \in Nat
+                                   /\ matchIndex[i][j] + 1 \in Nat
+                                   /\ Len(log[i]) + 1 \in Nat
+                            BY LenProperties, SMT
+                        <7>old_match. matchIndex[i][j] <= Len(log[i])
+                            BY <7>leader, NextIndexBound
+                        <7> QED BY ONLY <7>next_bound, <7>match_bound,
+                            <7>old_match, <7>types, MaxUpperBound, SMT
                     <6> QED BY <6>log, <6>update, <6>bound
                 <5>other_source. CASE j # m.msource
                     BY <3>changed_server, <4>failure, <5>other_source,
@@ -1242,8 +1491,14 @@ LEMMA NextIndexBoundNext ==
                 <5> QED BY <5>same_source, <5>other_source
             <4> QED BY <3>changed_server, <4>success, <4>failure
         <3>other_server. CASE i # m.mdest
-            BY <3>other_server
-            DEF HandleAppendEntriesResponse, NextIndexBound
+            <4>indexes. /\ nextIndex'[i][j] = nextIndex[i][j]
+                         /\ matchIndex'[i][j] = matchIndex[i][j]
+                BY ONLY <3>other_server, <3>fields, i \in Server, j \in Server,
+                        nextIndex \in [Server -> [Server -> Nat \ {0}]],
+                        matchIndex \in [Server -> [Server -> Nat]],
+                        HandleAppendEntriesResponse(m.mdest, m.msource, m), SMT
+                    DEF HandleAppendEntriesResponse
+            <4> QED BY ONLY <4>indexes, <3>frame, <3>old_bound
         <3> QED BY <3>changed_server, <3>other_server
     <2> QED BY <2>update_term, <2>request_vote_request,
         <2>request_vote_response, <2>append_entries_request,
@@ -2608,15 +2863,40 @@ LEMMA MatchIndexMonotonicNext ==
     BY SMT DEF Restart, ServerVarsTypeOK, LeaderVarsTypeOK, MatchIndexMonotonic
 <1>leader. \A i \in Server:
         ServerVarsTypeOK /\ LeaderVarsTypeOK /\ BecomeLeader(i) => MatchIndexMonotonic
-    BY SMT DEF BecomeLeader, ServerVarsTypeOK, LeaderVarsTypeOK, MatchIndexMonotonic
+    <2> SUFFICES ASSUME NEW i \in Server, ServerVarsTypeOK,
+                        LeaderVarsTypeOK, BecomeLeader(i)
+                 PROVE MatchIndexMonotonic
+        OBVIOUS
+    <2>shape. /\ state[i] = Candidate
+               /\ matchIndex' = [matchIndex EXCEPT ![i] = [j \in Server |-> 0]]
+        BY DEF BecomeLeader
+    <2>other. \A leader \in Server:
+            state[leader] = Leader => leader # i
+        BY ONLY <2>shape, ServerStatesDistinct, SMT
+    <2> QED BY ONLY <2>shape, <2>other, LeaderVarsTypeOK, SMT
+        DEF LeaderVarsTypeOK, MatchIndexMonotonic
 <1>response. \A m \in messages:
         /\ LeaderVarsTypeOK
         /\ MsgTypeOK
         /\ m.mtype = AppendEntriesResponse
         /\ HandleAppendEntriesResponse(m.mdest, m.msource, m)
         => MatchIndexMonotonic
-    BY MessageFieldsTypeOK, SMT
-    DEF MsgTypeOK, LeaderVarsTypeOK, HandleAppendEntriesResponse, MatchIndexMonotonic
+    <2> SUFFICES ASSUME NEW m \in messages, LeaderVarsTypeOK, MsgTypeOK,
+                        m.mtype = AppendEntriesResponse,
+                        HandleAppendEntriesResponse(m.mdest, m.msource, m)
+                 PROVE MatchIndexMonotonic
+        OBVIOUS
+    <2>fields. /\ m.mdest \in Server /\ m.msource \in Server
+                /\ m.mmatchIndex \in Nat
+        BY MessageFieldsTypeOK DEF MsgTypeOK
+    <2>shape. \/ UNCHANGED matchIndex
+               \/ /\ matchIndex' = [matchIndex EXCEPT
+                                      ![m.mdest][m.msource] = m.mmatchIndex]
+                  /\ matchIndex[m.mdest][m.msource] < m.mmatchIndex
+        BY DEF HandleAppendEntriesResponse
+    <2> QED BY ONLY <2>fields, <2>shape,
+            matchIndex \in [Server -> [Server -> Nat]], SMT
+        DEF LeaderVarsTypeOK, MatchIndexMonotonic
 <1>receive. \A m \in messages:
         LeaderVarsTypeOK /\ MsgTypeOK /\ Receive(m) => MatchIndexMonotonic
     BY <1>frame, <1>response
