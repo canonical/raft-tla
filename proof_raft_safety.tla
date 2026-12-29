@@ -518,13 +518,26 @@ LEMMA CommittedAnchorInductionNext ==
                    THEN request.mentries # << >>
                    ELSE request.mprevLogTerm >= entry.term
             <4>before. CASE request.mprevLogIndex < entry.index
+                <5>source. log[request.msource] \in Seq(LogEntry)
+                    BY ONLY <1>base, <3>send, Zenon
+                <5>scalars. /\ nextIndex[request.msource][request.mdest] \in 1..(Len(log[request.msource]) + 1)
+                             /\ Len(log[request.msource]) \in Nat
+                             /\ request.mprevLogIndex = nextIndex[request.msource][request.mdest] - 1
+                             /\ request.mprevLogIndex < entry.index
+                             /\ entry.index \in 1..Len(log[request.msource])
+                    BY ONLY <3>bounds, <3>leaderHas, <4>before, <5>source, LenProperties, Zenon
+                <5>indexBounds. nextIndex[request.msource][request.mdest] \in 1..Len(log[request.msource])
+                    BY ONLY <5>scalars, SMT
                 <5>idx. /\ nextIndex[request.msource][request.mdest] \in 1..Len(log[request.msource])
                         /\ nextIndex[request.msource][request.mdest] \in DOMAIN log[request.msource]
-                    BY <1>base, <3>bounds, <3>leaderHas, <4>before, LenProperties, SMT
+                    BY ONLY <5>source, <5>indexBounds, LenProperties, SMT
+                <5>last. AppendEntriesLastEntry(request.msource, request.mdest) =
+                             nextIndex[request.msource][request.mdest]
+                    BY ONLY <5>scalars, <5>indexBounds, SMT
+                    DEF AppendEntriesLastEntry, Min
                 <5>slice. AppendEntriesEntries(request.msource, request.mdest) =
                              SubSeq(log[request.msource], nextIndex[request.msource][request.mdest], nextIndex[request.msource][request.mdest])
-                    BY <1>base, <5>idx, LenProperties, SMT
-                    DEF AppendEntriesEntries, AppendEntriesLastEntry, Min
+                    BY ONLY <5>last DEF AppendEntriesEntries
                 <5>len. Len(AppendEntriesEntries(request.msource, request.mdest)) = 1
                     BY <1>base, <5>idx, <5>slice, ElementOfSeq, SubSeqProperties, SMT
                 <5> QED BY <4>before, <5>len, EmptySeq, SMT DEF AppendEntriesMessage
@@ -615,8 +628,16 @@ LEMMA CommittedAnchorInductionNext ==
                     BY <5>mterm DEF ClusterAgreeAppendInv, AppendRequests
                 <5>repMatch. request.mentries[1].term = log[replica][request.mprevLogIndex + 1].term
                     BY <4>shape, <5>idx, <5>compat DEF AppendRequestPrefixCompatible
+                <5>prefixTypes. /\ log[server] \in Seq(LogEntry) /\ log[replica] \in Seq(LogEntry)
+                                 /\ commitIndex[server] \in Nat
+                                 /\ commitIndex[server] <= Len(log[server])
+                                 /\ commitIndex[server] <= Len(log[replica])
+                    BY ONLY <1>base, <2>shared, server \in Server,
+                        commitIndex[server] <= entry.index, SMT
                 <5>srvMatch. log[replica][request.mprevLogIndex + 1] = log[server][request.mprevLogIndex + 1]
-                    BY <1>base, <2>shared, <5>idx, EqualSequencePrefixesEntryEqual, SMT
+                    BY ONLY <5>prefixTypes, <5>idx,
+                        SubSeq(log[server], 1, commitIndex[server]) = SubSeq(log[replica], 1, commitIndex[server]),
+                        EqualSequencePrefixesEntryEqual, SMT
                 <5> QED BY <1>base, <2>shared, <4>shape, <5>idx, <5>repMatch, <5>srvMatch,
                            MessageFieldsTypeOK, LenProperties, SMT
                     DEF HandleAppendEntriesRequest, MsgTypeOK
